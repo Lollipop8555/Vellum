@@ -2136,6 +2136,74 @@ body.is-resizing {
   scrollbar-gutter: stable;
 }
 
+/* Markdown 中直接嵌入的静态 SVG：按内容宽度缩放，避免横向溢出预览面板 */
+.markdown-body > svg,
+.markdown-body p > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1em auto;
+}
+
+/* Markdown 导出容器：导出 HTML 与 PNG 离屏渲染共用，不参与应用外壳布局 */
+.md-export-shell {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 48px 28px 72px;
+  background: var(--c-canvas);
+  color: var(--c-text);
+}
+
+.md-export-body.markdown-body {
+  flex: none;
+  height: auto;
+  overflow: visible;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.8;
+  scrollbar-gutter: auto;
+}
+
+.inline-image-note {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid var(--c-border-soft);
+  border-radius: 4px;
+  color: var(--c-danger);
+  font-size: 12px;
+}
+
+.md-export-shell.is-capturing .chart-toolbar {
+  display: none;
+}
+
+.md-export-shell.is-capturing .chart-viewer {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.md-export-shell.is-capturing .chart-viewport {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  cursor: auto;
+}
+
+.md-export-shell.is-capturing .chart-canvas {
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+}
+
+.md-export-shell.is-capturing .chart-stage {
+  width: auto !important;
+  max-width: 100% !important;
+  transform: none !important;
+}
+
 /**
  * 对话框里的 Markdown（幻灯片语法速查）：滚动和内边距已经由 `.dialog-body` 提供，
  * 再叠一层就是 32px 的厚边框感，且两层滚动条会抢滚轮。
@@ -2595,6 +2663,12 @@ body.is-resizing {
   overflow-x: auto;
 }
 
+.mermaid-block.has-chart-viewer,
+.graphviz-block.has-chart-viewer,
+.plantuml-block.has-chart-viewer {
+  overflow: visible;
+}
+
 .mermaid-block svg,
 .graphviz-block svg,
 .plantuml-block img {
@@ -2630,6 +2704,133 @@ body.is-resizing {
   font-size: 12px;
   color: var(--c-dim);
   text-align: left;
+}
+
+/* 图表查看器：预渲染图只叠缩放/平移/全屏，不内联图表运行时 */
+.chart-viewer {
+  border: 1px solid var(--c-border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--c-island-2);
+  overflow: hidden;
+  text-align: left;
+}
+
+.chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--c-border-soft);
+  background: var(--c-island);
+}
+
+.chart-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--c-dim);
+  cursor: pointer;
+}
+
+.chart-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.chart-btn:hover {
+  background: var(--c-raised);
+  color: var(--c-text);
+}
+
+.chart-btn:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+
+.chart-scale {
+  min-width: 42px;
+  text-align: center;
+  color: var(--c-dim);
+  font-family: var(--mono-font);
+  font-size: 11px;
+}
+
+.chart-viewport {
+  position: relative;
+  max-height: 560px;
+  overflow: auto;
+  padding: 10px;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  scrollbar-gutter: stable;
+}
+
+.chart-viewport.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.chart-canvas {
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.chart-stage {
+  display: inline-block;
+  max-width: 100%;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.chart-stage > svg,
+.chart-stage > img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.chart-viewer.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  background: var(--c-canvas);
+}
+
+.chart-viewer.is-fullscreen .chart-toolbar {
+  padding: 8px 12px;
+}
+
+.chart-viewer.is-fullscreen .chart-viewport {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  padding: 16px;
+  background: var(--c-canvas);
+  touch-action: none;
+}
+
+.chart-viewer.is-fullscreen .chart-stage,
+.chart-viewer.is-fullscreen .chart-stage > svg,
+.chart-viewer.is-fullscreen .chart-stage > img {
+  max-width: none;
+}
+
+html.chart-fullscreen-open,
+html.chart-fullscreen-open body {
+  overflow: hidden !important;
 }
 
 /* ---------- 状态栏 ---------- */
@@ -3302,6 +3503,11 @@ textarea.raw {
 /* ---------- 打印 ---------- */
 
 @media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
   /**
    * 屏幕上是「应用壳」：`html/body` 定死一屏、`overflow: hidden`，预览自己滚动。
    * 打印必须把这套一起解开——只把 .workbench 改 auto 是不够的，
@@ -3429,6 +3635,41 @@ textarea.raw {
   .markdown-body table,
   .markdown-body blockquote {
     break-inside: avoid;
+  }
+
+  .markdown-body h1,
+  .markdown-body h2,
+  .markdown-body h3 {
+    break-after: avoid;
+  }
+
+  .markdown-body tr,
+  .markdown-body img,
+  .markdown-body svg {
+    break-inside: avoid;
+  }
+
+  .chart-toolbar {
+    display: none !important;
+  }
+
+  .chart-viewport {
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0;
+    cursor: auto;
+  }
+
+  .chart-canvas {
+    width: auto !important;
+    height: auto !important;
+    min-width: 0 !important;
+  }
+
+  .chart-stage {
+    width: auto !important;
+    max-width: 100% !important;
+    transform: none !important;
   }
 
   .panel-resizer {

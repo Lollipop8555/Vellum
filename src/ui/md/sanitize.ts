@@ -45,6 +45,212 @@ const MATH_TAGS = [
   'merror',
 ]
 
+/**
+ * 允许的静态 SVG 元素。
+ *
+ * 图表/架构图常以内联 SVG 放进 Markdown；这里只放行图形、文本、定义和引用能力，
+ * 明确排除 script、foreignObject、image、a 与动画元素，避免把文档变成脚本入口。
+ */
+const SVG_TAGS = [
+  'svg',
+  'g',
+  'defs',
+  'title',
+  'desc',
+  'symbol',
+  'use',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'text',
+  'tspan',
+  'linearGradient',
+  'radialGradient',
+  'stop',
+  'pattern',
+  'clipPath',
+  'mask',
+  'marker',
+  'filter',
+  'feBlend',
+  'feColorMatrix',
+  'feComponentTransfer',
+  'feComposite',
+  'feDropShadow',
+  'feFlood',
+  'feGaussianBlur',
+  'feMerge',
+  'feMergeNode',
+  'feMorphology',
+  'feOffset',
+] as const
+
+/**
+ * SVG 属性在 HAST 中已被 property-information 归一成 camelCase，
+ * 因此这里写的是 viewBox / strokeWidth / xLinkHref 这类属性名，而不是原始连字符写法。
+ */
+const SVG_ATTRS = [
+  'role',
+  'ariaLabel',
+  'ariaHidden',
+  'tabIndex',
+  'focusable',
+  'xmlns',
+  'xmlnsXLink',
+  'id',
+  'className',
+  'style',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'fx',
+  'fy',
+  'fr',
+  'dx',
+  'dy',
+  'width',
+  'height',
+  'd',
+  'points',
+  'pathLength',
+  'viewBox',
+  'preserveAspectRatio',
+  'transform',
+  'transformOrigin',
+  'gradientTransform',
+  'patternTransform',
+  'fill',
+  'fillOpacity',
+  'fillRule',
+  'stroke',
+  'strokeWidth',
+  'strokeOpacity',
+  'strokeLinecap',
+  'strokeLinejoin',
+  'strokeMiterlimit',
+  'strokeDasharray',
+  'strokeDashoffset',
+  'color',
+  'opacity',
+  'stopColor',
+  'stopOpacity',
+  'floodColor',
+  'floodOpacity',
+  'lightingColor',
+  'vectorEffect',
+  'paintOrder',
+  'shapeRendering',
+  'colorInterpolation',
+  'colorInterpolationFilters',
+  'colorRendering',
+  'imageRendering',
+  'textRendering',
+  'fontFamily',
+  'fontSize',
+  'fontSizeAdjust',
+  'fontStretch',
+  'fontStyle',
+  'fontVariant',
+  'fontWeight',
+  'letterSpacing',
+  'wordSpacing',
+  'textAnchor',
+  'textDecoration',
+  'dominantBaseline',
+  'alignmentBaseline',
+  'baselineShift',
+  'direction',
+  'unicodeBidi',
+  'writingMode',
+  'textLength',
+  'lengthAdjust',
+  'rotate',
+  'startOffset',
+  'markerStart',
+  'markerMid',
+  'markerEnd',
+  'markerWidth',
+  'markerHeight',
+  'markerUnits',
+  'refX',
+  'refY',
+  'orient',
+  'offset',
+  'spreadMethod',
+  'gradientUnits',
+  'patternUnits',
+  'patternContentUnits',
+  'clipPathUnits',
+  'maskUnits',
+  'maskContentUnits',
+  'clipPath',
+  'clipRule',
+  'mask',
+  'filter',
+  'filterUnits',
+  'primitiveUnits',
+  'in',
+  'in2',
+  'result',
+  'mode',
+  'type',
+  'values',
+  'tableValues',
+  'slope',
+  'intercept',
+  'amplitude',
+  'exponent',
+  'operator',
+  'k1',
+  'k2',
+  'k3',
+  'k4',
+  'scale',
+  'xChannelSelector',
+  'yChannelSelector',
+  'edgeMode',
+  'preserveAlpha',
+  'surfaceScale',
+  'specularConstant',
+  'specularExponent',
+  'diffuseConstant',
+  'azimuth',
+  'elevation',
+  'limitingConeAngle',
+  'pointsAtX',
+  'pointsAtY',
+  'pointsAtZ',
+  'stdDeviation',
+  'baseFrequency',
+  'numOctaves',
+  'seed',
+  'stitchTiles',
+  'targetX',
+  'targetY',
+  'kernelMatrix',
+  'order',
+  'divisor',
+  'bias',
+  'visibility',
+  'display',
+  'overflow',
+  'clip',
+  'cursor',
+  'pointerEvents',
+] as const
+
 type AttrList = NonNullable<Schema['attributes']>
 type AttrValue = AttrList[string]
 
@@ -85,10 +291,18 @@ const attributes: AttrList = {
   annotation: ['encoding'],
 }
 
+for (const tag of SVG_TAGS) {
+  attributes[tag] = [...SVG_ATTRS]
+}
+// <use> 允许引用文档内定义；外部引用由 harden 额外拦截，避免变成出站请求入口
+attributes.use = [...SVG_ATTRS, 'href', 'xLinkHref']
+
 export const schema: Schema = {
   ...base,
   // details/summary 是语料里真实在用的折叠块（各 15 处）；aside 承载 `???` 备注
-  tagNames: [...(base.tagNames ?? []), 'details', 'summary', 'aside', ...MATH_TAGS],
+  tagNames: [
+    ...new Set([...(base.tagNames ?? []), 'details', 'summary', 'aside', ...MATH_TAGS, ...SVG_TAGS]),
+  ],
   attributes,
   protocols: {
     ...base.protocols,
@@ -100,6 +314,21 @@ export const schema: Schema = {
 /** `style` 是白名单里唯一的活口：放行排版，但拦掉能外联或执行的值 */
 const RISKY_STYLE = /url\s*\(|expression\s*\(|javascript:|behaviour\s*:|@import/i
 
+/** SVG 的绘图属性里允许出现 url(#id)，但绝不允许外部资源 */
+const SVG_URL_ATTRS = new Set([
+  'fill',
+  'stroke',
+  'filter',
+  'clipPath',
+  'mask',
+  'markerStart',
+  'markerMid',
+  'markerEnd',
+  'cursor',
+])
+const LOCAL_PAINT_URL = /^\s*url\(\s*(['"]?)#[\w:.-]+\1\s*\)\s*$/i
+const LOCAL_FRAGMENT_REF = /^#[\w:.-]+$/
+
 /** 在 sanitize 之后跑：白名单管「留不留」，这里管「值干不干净」 */
 export function harden() {
   return (tree: Root) => {
@@ -110,7 +339,27 @@ export function harden() {
         delete properties.style
       }
       for (const key of Object.keys(properties)) {
-        if (key.startsWith('on')) delete properties[key]
+        if (key.startsWith('on')) {
+          delete properties[key]
+          continue
+        }
+        const value = properties[key]
+        if (
+          SVG_URL_ATTRS.has(key) &&
+          typeof value === 'string' &&
+          /url\s*\(/i.test(value) &&
+          !LOCAL_PAINT_URL.test(value)
+        ) {
+          delete properties[key]
+        }
+      }
+      if (node.tagName === 'use') {
+        for (const key of ['href', 'xLinkHref']) {
+          const value = properties[key]
+          if (value !== undefined && (typeof value !== 'string' || !LOCAL_FRAGMENT_REF.test(value))) {
+            delete properties[key]
+          }
+        }
       }
     })
   }

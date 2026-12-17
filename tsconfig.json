@@ -39,6 +39,8 @@
       "@viz-js/viz": ["./vendor/@viz-js/viz"],
       "highlight.js": ["./vendor/highlight.js"],
       "highlight.js/*": ["./vendor/highlight.js/*"],
+      "html-to-image": ["./vendor/html-to-image"],
+      "html-to-image/*": ["./vendor/html-to-image/*"],
       "mermaid": ["./vendor/mermaid"],
       "property-information": ["./vendor/property-information"],
       "parse5": ["./vendor/parse5"],

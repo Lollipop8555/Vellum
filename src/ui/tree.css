@@ -223,6 +223,24 @@ body.is-tree-dragging * {
   flex: 0 0 auto;
 }
 
+.tree-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: var(--c-accent);
+  opacity: 0.9;
+}
+
+.tree-link svg,
+.tree-refresh svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
 .tree-row .item-title {
   display: flex;
   align-items: center;
@@ -247,6 +265,41 @@ body.is-tree-dragging * {
   color: var(--c-dim);
   line-height: 1;
   cursor: pointer;
+}
+
+.tree-refresh {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--c-dim);
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tree-refresh:hover:not(:disabled) {
+  background: var(--c-island-2);
+  color: var(--c-accent);
+}
+
+.tree-refresh:disabled {
+  cursor: progress;
+  opacity: 0.72;
+}
+
+.tree-refresh.is-spinning svg {
+  animation: tree-refresh-spin 0.9s linear infinite;
+}
+
+@keyframes tree-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .tree-row:hover .tree-more,

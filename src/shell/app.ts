@@ -66,6 +66,7 @@ import {
 import { LIMITS, formatBytes, modeFor } from './largefile'
 import { downloadBlob, pickFile, saveAs } from './save'
 import { isPreviewableImage, mimeForName } from './asset'
+import { inlineWorkspaceImages } from './inline-assets'
 import { runScript as runInSandbox } from './ai/sandbox'
 import { addGrant, createWorkspace, removeGrant, workspaceById } from './ai/grants'
 import { clearWorkspace, sessionStatsByWorkspace, workspaceChatUsage, workspaceChatStats } from './ai/session'
@@ -110,6 +111,8 @@ import { applyTheme } from '../ui/theme'
 import { toast } from '../ui/toast'
 import { createPrefetcher, ringOffset, type PrefetchProgress } from './prefetch'
 import { renderMarkdown } from '../ui/markdown'
+import { DIAGRAM_SELECTOR, hydrateDiagrams } from '../ui/chart-hydrate'
+import { enhanceChartBlocks, initChartViewers } from '../ui/chart-viewer'
 import { createFindBar, type FindBar } from '../ui/findbar'
 import * as sb from '../ui/statusbar'
 import { ENGINE_NAMES, engineIcon, engineMark } from '../ui/icons'
@@ -124,15 +127,20 @@ import {
   closeNewItemMenu,
   confirmDialog,
   diffDialog,
+  exportMenuDialog,
   helpDialog,
+  noticeDialog,
   newItemMenuDialog,
   openDialog,
   pasteImportDialog,
   promptDialog,
+  remoteRefreshErrorDialog,
+  remoteSourceDialog,
   toolsDialog,
   transformsDialog,
   urlImportDialog,
 } from '../ui/dialogs'
+import { fetchUrl, normalizeRemoteUrl } from './url-import'
 import { DEFAULT_SETTINGS } from '../types'
 import type {
   ContentRecord,
@@ -142,6 +150,7 @@ import type {
   FolderNode,
   NodeRecord,
   OpenFile,
+  RemoteSource,
   SnapshotRecord,
 } from '../types'
 
@@ -194,6 +203,8 @@ export interface AppState {
   encodingConfirmed: boolean
   /** 右侧面板是否展开（名字沿用老代码：它管的就是这个面板） */
   previewOpen: boolean
+  /** 正在刷新远程内容的文件 id；文件树据此显示进度并避免重复点击 */
+  refreshingIds: Set<string>
 }
 
 export const state: AppState = {
@@ -215,6 +226,7 @@ export const state: AppState = {
   rawBytes: null,
   encodingConfirmed: false,
   previewOpen: false,
+  refreshingIds: new Set<string>(),
 }
 
 /* --------------------------------------------------------- 右侧面板内容 */
@@ -228,8 +240,9 @@ const previewContent = createContent({
   titleKey: 'panel.preview',
   className: 'markdown-body',
   rootId: 'previewBody',
-  actions: ['previewPrint'],
+  actions: ['previewExport', 'previewPrint'],
   render: () => renderPreviewInto(previewContent.root),
+  onUnmount: () => document.documentElement.classList.remove('chart-fullscreen-open'),
 })
 
 const outlineContent = createContent({
@@ -753,6 +766,7 @@ const filesContent = createContent({
       renamingId: state.renamingId,
       dirtyId: state.dirty && state.current ? state.current.id : null,
       selection: state.selection,
+      refreshingIds: state.refreshingIds,
       workspaceSessions: aiSessionCounts,
       handlers: {
         open: (id) => void openRecord(id),
@@ -772,6 +786,8 @@ const filesContent = createContent({
         drop: (id, parentId) => void dropMove(id, parentId),
         openTab: (id) => void openFileInTab(id),
         elsewhere: (id) => probeOpenElsewhere(id),
+        refreshRemote: (id) => void refreshRemoteFile(id),
+        changeRemoteSource: (id) => void changeRemoteSource(id),
         grantAi: (id) => void grantToAi(id),
         isGranted: (id) => !!aiGrantTarget(id)?.aiWorkspace?.grants.some((g) => g.refId === id),
         revokeAi: (id) => void revokeFromAi(id),
@@ -886,6 +902,7 @@ export async function startApp() {
   wirePanelResizer()
   wireKeyboard()
   wireDropZone()
+  wireClipboardLinkImport()
 
   updateEngineSeg()
   // 存储层面出问题不该把整个启动流程拖死：后面的标签页恢复、事件绑定都还得跑完，
@@ -1034,14 +1051,22 @@ function wireRails() {
   el('aiWorkspace').addEventListener('click', () => openAiWorkspaces(el('aiWorkspace')))
   el('aiNew').addEventListener('click', () => newAiSession())
   el('aiHistory').addEventListener('click', () => openAiHistory(el('aiHistory')))
-  el('previewPrint').addEventListener('click', () => {
-    // 渲染是异步的，`window.print()` 不会等 Promise：
-    // 必须先把这一轮渲染（含图表）跑完，否则会打出占位源码（§12.5）
-    void activateBinding('previewBtn', true).finally(() => window.print())
+  el('previewExport').addEventListener('click', (e) => {
+    exportMenuDialog(e.currentTarget as HTMLElement, {
+      html: () => void exportMarkdownHtml(),
+      png: () => void exportMarkdownPng(),
+      print: printPreview,
+    })
   })
+  el('previewPrint').addEventListener('click', printPreview)
   el('deckOpen').addEventListener('click', () => void openDeckPlayer())
   el('deckExport').addEventListener('click', () => void exportDeckHtml())
   el('deckHelp').addEventListener('click', () => openDeckHelp())
+}
+
+/** 渲染是异步的，`window.print()` 不会等 Promise，必须先把图表跑完 */
+function printPreview(): void {
+  void activateBinding('previewBtn', true).finally(() => window.print())
 }
 
 /**
@@ -1207,6 +1232,7 @@ function wireDrawer() {
       folder: () => void createNode('folder'),
       paste: () => void importPasted(),
       url: () => void importFromUrl(),
+      clipboardUrl: () => void importLinkFromClipboard(),
     }),
   )
   el('batchExportBtn').addEventListener('click', () => void batchExport())
@@ -1240,6 +1266,7 @@ function wireEditorHead() {
   el('emptyPickBtn').addEventListener('click', () => void importFile())
   el('emptyPasteBtn').addEventListener('click', () => void importPasted())
   el('emptyUrlBtn').addEventListener('click', () => void importFromUrl())
+  el('emptyClipboardUrlBtn').addEventListener('click', () => void importLinkFromClipboard())
 }
 
 function openMoreMenu(anchor: HTMLElement) {
@@ -1684,12 +1711,12 @@ async function importFile() {
  * URL 导入：下载阶段在对话框里完成（含重试与错误提示），
  * 拿到 File 之后和本地选文件走同一条 ingestFile —— 编码、大文件分档、落库都不另写一套。
  */
-async function importFromUrl() {
-  const file = await urlImportDialog()
-  if (!file) return
+async function importFromUrl(initialUrl?: string) {
+  const download = await urlImportDialog(initialUrl)
+  if (!download) return
   // 导入完成要能看见新文件，面板收着就先展开
   if (!drawer.isOpen) void drawer.show()
-  await ingestFile(file)
+  await ingestFile(download.file, download.remote)
 }
 
 /**
@@ -1709,7 +1736,7 @@ const KEEP_ORIGINAL_LIMIT = 5 * 1024 * 1024
  * 二进制导入（P-08）：存 Blob、节点标 `asset`，不进入编辑器。
  * 图片可预览，其余只给元信息（P-09）；移动/重命名与文本节点同一套逻辑。
  */
-async function ingestAsset(file: File, buf: ArrayBuffer) {
+async function ingestAsset(file: File, buf: ArrayBuffer, remote?: RemoteSource) {
   const mime = mimeForName(file.name, file.type)
   const name = dedupeName(file.name || t('misc.untitled'), takenNames(state.files, null))
   const node = createFileNode({
@@ -1719,6 +1746,7 @@ async function ingestAsset(file: File, buf: ArrayBuffer) {
     engine: state.engineId,
     size: buf.byteLength,
     asset: { mime },
+    ...(remote ? { remote } : {}),
   })
 
   try {
@@ -1736,7 +1764,7 @@ async function ingestAsset(file: File, buf: ArrayBuffer) {
   toast(t('toast.imported', { name: node.name }))
 }
 
-async function ingestFile(file: File) {
+async function ingestFile(file: File, remote?: RemoteSource) {
   // 不设硬上限：超大文件只提醒一次，用户确认后照常打开（只读）
   if (file.size > LIMITS.warn) {
     const res = await confirmDialog(
@@ -1748,7 +1776,7 @@ async function ingestFile(file: File) {
 
   const buf = await file.arrayBuffer()
   if (looksBinary(buf)) {
-    await ingestAsset(file, buf)
+    await ingestAsset(file, buf, remote)
     return
   }
 
@@ -1771,6 +1799,7 @@ async function ingestFile(file: File) {
     size: bytes.byteLength,
     // 大文件默认锁住防手滑，但仍可在状态栏一键解锁
     readOnlyUser: modeFor(bytes.byteLength) === 'readonly',
+    ...(remote ? { remote } : {}),
   })
 
   // 没有体积上限后，大文件可能撑爆配额，这里给出明确提示而不是静默失败
@@ -1819,6 +1848,286 @@ async function importPasted() {
   await refreshStorage()
   await openRecord(node.id)
   notifyFiles(node.id)
+}
+
+/* -------------------------------------------------------- 链接来源与刷新 */
+
+function findRemoteFileByUrl(url: string): FileNode | undefined {
+  return state.files.find(
+    (node): node is FileNode =>
+      node.kind === 'file' &&
+      node.deletedAt === null &&
+      node.remote?.url === url,
+  )
+}
+
+async function importLinkUrl(url: string): Promise<void> {
+  const existing = findRemoteFileByUrl(url)
+  if (existing) {
+    const res = await confirmDialog(
+      t('dialog.urlAlreadyImportedTitle'),
+      t('dialog.urlAlreadyImportedBody', { name: existing.name }),
+    )
+    if (res.ok) await refreshRemoteFile(existing.id)
+    return
+  }
+  await importFromUrl(url)
+}
+
+/** 显式点击“从剪贴板导入链接”：读取发生在用户手势内，不依赖页面自动探测 */
+async function importLinkFromClipboard(): Promise<void> {
+  if (!navigator.clipboard?.readText) {
+    toast(t('toast.clipboardReadFailed', { msg: t('err.clipboardUnavailable') }), 'error')
+    return
+  }
+  let text: string
+  try {
+    text = await navigator.clipboard.readText()
+  } catch (err) {
+    toast(t('toast.clipboardReadFailed', { msg: (err as Error).message }), 'error')
+    return
+  }
+  const url = normalizeRemoteUrl(text)
+  if (!url) {
+    toast(t('toast.clipboardNoUrl'), 'error')
+    return
+  }
+  await importLinkUrl(url)
+}
+
+function isPasteInEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], .cm-editor, .monaco-editor',
+    ),
+  )
+}
+
+/**
+ * 在非输入区域粘贴纯链接时，直接进入链接导入确认。
+ * 输入框/编辑器内的粘贴完全放行，避免抢走正常文本粘贴。
+ */
+function wireClipboardLinkImport(): void {
+  document.addEventListener('paste', (e) => {
+    if (!el('dialogLayer').hidden) return
+    if (isPasteInEditable(e.target)) return
+    const text = e.clipboardData?.getData('text/plain') ?? ''
+    const url = normalizeRemoteUrl(text)
+    if (!url) return
+    e.preventDefault()
+    closeNewItemMenu()
+    void importLinkUrl(url)
+  })
+}
+
+async function changeRemoteSource(id: string): Promise<void> {
+  const node = state.files.find(
+    (item): item is FileNode => item.kind === 'file' && item.id === id,
+  )
+  if (!node?.remote) return
+  const nextUrl = await remoteSourceDialog(node.remote.url)
+  if (!nextUrl || nextUrl === node.remote.url) return
+
+  const next: FileNode = { ...node, remote: { ...node.remote, url: nextUrl } }
+  await store.putNode(next)
+  if (state.current?.id === id) state.current.remote = next.remote
+  await refreshFiles()
+  notifyFiles(id)
+  toast(t('toast.remoteSourceChanged'))
+}
+
+async function blobEquals(blob: Blob | null | undefined, bytes: Uint8Array): Promise<boolean> {
+  if (!blob || blob.size !== bytes.byteLength) return false
+  const old = new Uint8Array(await blob.arrayBuffer())
+  if (old.length !== bytes.byteLength) return false
+  for (let i = 0; i < old.length; i += 1) {
+    if (old[i] !== bytes[i]) return false
+  }
+  return true
+}
+
+/**
+ * 刷新单个链接文件：先下载并比对，确认内容变化后才覆盖。
+ * 覆盖前保存快照；当前文件若正在编辑则先确认；
+ * 其他标签页打开同一文件时拒绝覆盖，避免静默顶掉别人的编辑。
+ */
+async function refreshRemoteFile(id: string): Promise<void> {
+  if (state.refreshingIds.has(id)) return
+  const live = await store.getNode(id)
+  if (!live || live.kind !== 'file' || live.deletedAt !== null || !live.remote) return
+
+  const wasCurrent = state.current?.id === id
+  if (wasCurrent && state.locked) {
+    await noticeDialog(
+      t('dialog.remoteBusyTitle'),
+      t('dialog.remoteBusyBody', { name: live.name }),
+    )
+    return
+  }
+  if (!wasCurrent && (await probeOpenElsewhere(id))) {
+    await noticeDialog(
+      t('dialog.remoteBusyTitle'),
+      t('dialog.remoteBusyBody', { name: live.name }),
+    )
+    return
+  }
+
+  state.refreshingIds.add(id)
+  renderLeftContent()
+  try {
+    const download = await fetchUrl(live.remote.url, undefined, () => {})
+    const buf = await download.file.arrayBuffer()
+    const latest = await store.getNode(id)
+    if (!latest || latest.kind !== 'file' || latest.deletedAt !== null || !latest.remote) return
+    // 下载期间来源被改掉，旧请求的结果不能覆盖新来源
+    if (latest.remote.url !== live.remote.url) return
+    const currentNow = state.current?.id === id
+    if (currentNow && state.locked) {
+      await noticeDialog(
+        t('dialog.remoteBusyTitle'),
+        t('dialog.remoteBusyBody', { name: latest.name }),
+      )
+      return
+    }
+
+    const incomingBinary = looksBinary(buf)
+    if (Boolean(latest.asset) !== incomingBinary) {
+      await noticeDialog(
+        t('dialog.remoteTypeChangedTitle'),
+        t('dialog.remoteTypeChangedBody', { name: latest.name }),
+      )
+      return
+    }
+
+    const now = Date.now()
+    const nextRemote: RemoteSource = {
+      ...latest.remote,
+      syncedAt: now,
+      contentType: download.remote.contentType,
+    }
+    const content = await store.getContent(id)
+
+    if (latest.asset) {
+      const oldBlob = content?.blob ?? content?.originalBytes ?? null
+      const incoming = new Uint8Array(buf)
+      if (await blobEquals(oldBlob, incoming)) {
+        toast(t('toast.remoteUpToDate', { name: latest.name }))
+        return
+      }
+      if (oldBlob) await store.addSnapshot(id, oldBlob, 'url-refresh')
+      const mime = mimeForName(latest.name, download.remote.contentType ?? undefined)
+      const next: FileNode = {
+        ...bumpContent(latest, buf.byteLength, now),
+        asset: { mime },
+        remote: nextRemote,
+      }
+      const assetBlob = new Blob([buf], { type: mime })
+      await store.putContent({ id, blob: assetBlob })
+      await store.putNode(next)
+      if (currentNow && state.current) {
+        state.current.blob = assetBlob
+        state.current.size = buf.byteLength
+        state.current.updatedAt = now
+        state.current.remote = nextRemote
+        state.current.asset = next.asset
+        mountAssetView(next, assetBlob)
+        refreshMeta()
+        updateFormatButton()
+        await refreshSnapshots()
+      }
+      await refreshFiles()
+      await refreshStorage()
+      notifyFiles(id)
+      toast(t('toast.remoteRefreshed', { name: latest.name }))
+      return
+    }
+
+    const decoded = decodeAuto(buf)
+    const eol = detectEol(decoded.text)
+    const nextText = normalizeEol(decoded.text, eol)
+    const storedBlob = await contentBlob(latest, content)
+    const storedText = storedBlob ? await storedBlob.text() : ''
+    const currentText = currentNow ? (state.editor?.getValue() ?? state.text) : storedText
+    if (currentText === nextText) {
+      toast(t('toast.remoteUpToDate', { name: latest.name }))
+      return
+    }
+
+    if (currentNow && state.dirty) {
+      const res = await confirmDialog(
+        t('confirm.urlRefreshTitle'),
+        t('confirm.urlRefreshDirtyBody', { name: latest.name }),
+      )
+      if (!res.ok) return
+    }
+
+    // 快照的是用户眼前这一版：未保存草稿也一并保住，之后可对比/恢复
+    await store.addSnapshot(id, new Blob([currentText], { type: 'text/plain' }), 'url-refresh')
+
+    const nextBytes = encodeUtf8(nextText)
+    const nextBlob = new Blob([nextText], { type: 'text/plain' })
+    const nextNode: FileNode = {
+      ...bumpContent(latest, nextBytes.byteLength, now),
+      encoding: 'utf-8',
+      eol,
+      ...(decoded.encoding === 'utf-8' ? {} : { sourceEncoding: decoded.encoding }),
+      remote: nextRemote,
+    }
+    const nextContent: ContentRecord = {
+      id,
+      blob: nextBlob,
+      ...(buf.byteLength <= KEEP_ORIGINAL_LIMIT ? { originalBytes: new Blob([buf]) } : {}),
+    }
+    await store.putContent(nextContent)
+    await store.putNode(nextNode)
+
+    if (currentNow && state.current) {
+      const rec = state.current
+      rec.blob = nextBlob
+      rec.size = nextBytes.byteLength
+      rec.updatedAt = now
+      rec.encoding = 'utf-8'
+      rec.eol = eol
+      rec.remote = nextRemote
+      rec.dirty = false
+      if (decoded.encoding === 'utf-8') delete rec.sourceEncoding
+      else rec.sourceEncoding = decoded.encoding
+
+      docRev += 1
+      state.editor?.setValue(nextText)
+      window.clearTimeout(autosaveTimer)
+      state.text = nextText
+      state.dirty = false
+      draftAt = null
+      state.rawBytes = buf.byteLength <= KEEP_ORIGINAL_LIMIT ? buf : null
+      state.encodingConfirmed = false
+      sb.setCount(nextText)
+      sb.setEol(eol)
+      updateDirtyDot()
+      syncSizeBadge()
+      syncEncodingBadge()
+      updateFormatButton()
+      schedulePreview()
+      scheduleOutline()
+      scheduleDiagnostics()
+      findBar?.refresh()
+      refreshMeta()
+      await refreshSnapshots()
+    }
+
+    await refreshFiles()
+    await refreshStorage()
+    notifyFiles(id)
+    toast(t('toast.remoteRefreshed', { name: latest.name }))
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') return
+    const action = await remoteRefreshErrorDialog(live.remote.url, err)
+    if (action === 'change') await changeRemoteSource(id)
+  } finally {
+    state.refreshingIds.delete(id)
+    renderLeftContent()
+  }
 }
 
 /* ------------------------------------------------------------ 打开文件 */
@@ -2285,6 +2594,7 @@ function registerPanelSlot() {
 }
 
 function closePanel() {
+  document.documentElement.classList.remove('chart-fullscreen-open')
   closeSlot('right')
 }
 
@@ -3056,6 +3366,25 @@ async function restoreSnapshot(id: string) {
   const rec = state.current
   const snap = state.snapshots.find((s) => s.id === id)
   if (!rec || !snap) return
+  if (rec.asset) {
+    const currentBlob = rec.blob ?? new Blob([])
+    if (currentBlob.size > 0) await store.addSnapshot(rec.id, currentBlob, 'before-restore')
+    const bytes = new Uint8Array(await snap.blob.arrayBuffer())
+    const nextBlob = new Blob([bytes as unknown as BlobPart], { type: rec.asset.mime })
+    const next = bumpContent(toNode(rec), bytes.byteLength)
+    await store.putContent({ id: rec.id, blob: nextBlob })
+    await store.putNode(next)
+    rec.blob = nextBlob
+    rec.size = bytes.byteLength
+    rec.updatedAt = next.updatedAt
+    mountAssetView(next, nextBlob)
+    refreshMeta()
+    updateFormatButton()
+    await refreshSnapshots()
+    await refreshFiles()
+    toast(t('toast.restored'))
+    return
+  }
   await store.addSnapshot(rec.id, new Blob([state.text], { type: 'text/plain' }), 'before-restore')
   const text = await snap.blob.text()
   state.editor?.setValue(text)
@@ -4192,42 +4521,21 @@ async function renderPreviewInto(host: HTMLElement): Promise<void> {
   const html = await renderMarkdown(text)
   // 渲染是异步的：拿到结果时文档、面板或主题可能已经变了
   if (seq !== previewSeq || !previewContent.isVisible()) return
+  document.documentElement.classList.remove('chart-fullscreen-open')
   host.innerHTML = html
   // 先复原一次滚动位置（没有图表的文档就到此为止），
   // 图表从占位换成 svg 会改变高度，渲染完再校正一次
   if (seq !== previewSeq) return
   host.scrollTop = scrollTop
-  await hydrateDiagrams(host, () => seq === previewSeq && previewContent.isVisible())
-  if (seq === previewSeq) host.scrollTop = scrollTop
-}
-
-/** 预览里的图表语言；新增图表库时只改这一处 */
-const DIAGRAM_SELECTOR = '.mermaid-block, .graphviz-block, .plantuml-block'
-
-/**
- * 把占位块画成图。
- *
- * 三个引擎都按「文档里真有才加载」处理：mermaid 4MB、viz 1.2MB，
- * 首屏包不该为没出现的图表付钱。顺序固定 mermaid → graphviz → plantuml，
- * 纯属历史顺序；plantuml 放最后是因为它最慢（要等网络）。
- */
-async function hydrateDiagrams(body: HTMLElement, isAlive: () => boolean) {
-  const theme = currentTheme()
-  if (body.querySelector('.mermaid-block')) {
-    const { renderMermaidBlocks } = await import('../ui/mermaid')
-    if (!isAlive()) return
-    await renderMermaidBlocks(body, theme)
-  }
-  if (body.querySelector('.graphviz-block')) {
-    const { renderGraphvizBlocks } = await import('../ui/graphviz')
-    if (!isAlive()) return
-    await renderGraphvizBlocks(body, theme)
-  }
-  if (body.querySelector('.plantuml-block')) {
-    const { renderPlantumlBlocks } = await import('../ui/plantuml')
-    if (!isAlive()) return
-    await renderPlantumlBlocks(body, theme)
-  }
+  await hydrateDiagrams(
+    host,
+    currentTheme(),
+    () => seq === previewSeq && previewContent.isVisible(),
+  )
+  if (seq !== previewSeq) return
+  enhanceChartBlocks(host)
+  initChartViewers(host)
+  host.scrollTop = scrollTop
 }
 
 /** 换主题后图表要按新配色重画，正文本身走 CSS 变量不用重建 */
@@ -4296,7 +4604,8 @@ function renderDeckInto(host: HTMLElement): void {
     },
     // 图表的三个引擎按需加载，页被换掉或面板收起后就别再画了
     // 返回 Promise：图表 hydrate 完高度会变，视图层要再量一次是否放得下
-    onPageRendered: (slot) => hydrateDiagrams(slot, () => slot.isConnected && pptContent.isVisible()),
+    onPageRendered: (slot) =>
+      hydrateDiagrams(slot, currentTheme(), () => slot.isConnected && pptContent.isVisible()),
   })
 }
 
@@ -4312,53 +4621,93 @@ function deckTitle(): string {
   return dot > 0 ? name.slice(0, dot) : name
 }
 
+function markdownTitle(): string {
+  const name = state.current?.name ?? 'Markdown'
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(0, dot) : name
+}
+
 /**
- * 把页内相对路径的图片换成 `data:`。
- *
- * 播放器在新窗口里没有基址（`about:blank`），导出的 `.html` 也可能被挪到别处，
- * 所以相对路径的图必须内联。工作区是**扁平**节点表，markdown 里的 `img/a.png`
- * 没有目录可依，这里按文件名匹配资产 —— 同名取第一个。找不到就原样留着：
- * 放映时是坏图，但不会把整份文档弄坏。
+ * 导出用的离屏文档：不依赖预览面板是否打开，渲染结果与预览共用同一条管线。
+ * 图表先 hydrate 再套查看器外壳；本地资产图片在同一步转成 data URL。
  */
-async function inlineDeckImages(root: HTMLElement): Promise<void> {
-  const images = Array.from(root.querySelectorAll('img[src]'))
-  for (const img of images) {
-    const src = img.getAttribute('src') ?? ''
-    if (!src || /^(data:|https?:|blob:|\/\/)/i.test(src)) continue
+async function buildMarkdownExportRoot(
+  theme: 'dark' | 'light',
+): Promise<{ root: HTMLElement; title: string; hasExternalImages: boolean }> {
+  const root = document.createElement('div')
+  root.className = 'markdown-body md-export-body'
+  root.innerHTML = await renderMarkdown(state.text)
+  await hydrateDiagrams(root, theme, () => true)
+  await inlineWorkspaceImages(root, state.files, {
+    maxBytes: DECK_IMAGE_MAX,
+    noteClass: 'inline-image-note',
+    tooBigMessage: (name) => t('export.imageTooBig', { name }),
+  })
+  enhanceChartBlocks(root)
+  const hasExternalImages = Array.from(root.querySelectorAll('img[src]')).some((img) =>
+    /^(https?:)?\/\//i.test(img.getAttribute('src') ?? ''),
+  )
+  return { root, title: markdownTitle(), hasExternalImages }
+}
 
-    let name = src.split(/[?#]/)[0]
-    try {
-      name = decodeURIComponent(name)
-    } catch {
-      /* 编码坏了就按原样比 */
-    }
-    name = name.split('/').pop() ?? ''
-    const node = state.files.find(
-      (item) => item.kind === 'file' && item.asset && item.deletedAt === null && item.name === name,
-    )
-    if (!node) continue
-
-    const content = await store.getContent(node.id)
-    const blob = content?.blob ?? content?.originalBytes
-    if (!blob) continue
-    if (blob.size > DECK_IMAGE_MAX) {
-      const note = document.createElement('span')
-      note.className = 'deck-image-note'
-      note.textContent = t('deck.imageTooBig', { name })
-      img.replaceWith(note)
-      continue
-    }
-    const dataUrl = await blobToDataUrl(blob)
-    if (dataUrl) img.setAttribute('src', dataUrl)
+async function exportMarkdownHtml(): Promise<void> {
+  if (!state.current || !isMarkdownLike(currentLang())) return
+  const theme = currentTheme()
+  toast(t('toast.exportPreparing'))
+  try {
+    const { root, title, hasExternalImages } = await buildMarkdownExportRoot(theme)
+    if (hasExternalImages) toast(t('toast.exportExternalImages'))
+    const { renderMarkdownHtml } = await import('../ui/markdown-export')
+    const html = renderMarkdownHtml({ title, bodyHtml: root.innerHTML, theme })
+    downloadBlob(`${title}.html`, new Blob([html], { type: 'text/html;charset=utf-8' }))
+    toast(t('toast.exported', { name: `${title}.html` }))
+  } catch (err) {
+    toast(t('toast.exportFailed', { msg: (err as Error).message }), 'error')
   }
 }
 
-function blobToDataUrl(blob: Blob): Promise<string | null> {
-  return new Promise((resolve) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
-    reader.onerror = () => resolve(null)
-    reader.readAsDataURL(blob)
+async function exportMarkdownPng(): Promise<void> {
+  if (!state.current || !isMarkdownLike(currentLang())) return
+  const theme = currentTheme()
+  toast(t('toast.exportPreparing'))
+  let host: HTMLDivElement | null = null
+  try {
+    const { root, title, hasExternalImages } = await buildMarkdownExportRoot(theme)
+    if (hasExternalImages) toast(t('toast.exportExternalImages'))
+
+    const background =
+      getComputedStyle(document.documentElement).getPropertyValue('--c-canvas').trim() ||
+      'transparent'
+    host = document.createElement('div')
+    host.style.cssText =
+      'position:fixed;left:-100000px;top:0;width:960px;pointer-events:none;'
+    const shell = document.createElement('div')
+    shell.className = 'md-export-shell is-capturing'
+    shell.style.width = '960px'
+    shell.style.maxWidth = 'none'
+    shell.style.background = background
+    shell.appendChild(root)
+    host.appendChild(shell)
+    document.body.appendChild(host)
+
+    await document.fonts?.ready
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    const { renderMarkdownPng } = await import('../ui/markdown-png')
+    const result = await renderMarkdownPng(shell, background)
+    if (result.reduced) toast(t('toast.exportScaleReduced'))
+    downloadBlob(`${title}.png`, result.blob)
+    toast(t('toast.exported', { name: `${title}.png` }))
+  } catch (err) {
+    toast(t('toast.exportFailed', { msg: (err as Error).message }), 'error')
+  } finally {
+    host?.remove()
+  }
+}
+
+async function inlineDeckImages(root: HTMLElement): Promise<void> {
+  await inlineWorkspaceImages(root, state.files, {
+    maxBytes: DECK_IMAGE_MAX,
+    noteClass: 'deck-image-note',
   })
 }
 
@@ -4374,7 +4723,7 @@ async function buildPlayerPages(pages: readonly DeckPage[]): Promise<PlayerPage[
     const box = document.createElement('div')
     box.className = 'deck-page-inner markdown-body'
     box.innerHTML = await renderMarkdown(page.source)
-    await hydrateDiagrams(box, () => true)
+    await hydrateDiagrams(box, currentTheme(), () => true)
     await inlineDeckImages(box)
     const { classes, background } = page.props
     out.push({

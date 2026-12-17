@@ -55,6 +55,8 @@ const ROOTS = [
   'highlight.js',
   'mermaid',
   '@viz-js/viz',
+  // 文档导出：DOM → SVG foreignObject → Canvas，按需加载
+  'html-to-image',
   // 导图渲染引擎。只 vendor view：数据树由项目自己的 remark
   // 管线构建，markmap-lib 会带进 markdown-it + cheerio + prismjs + katex 0.16，
   // 与本项目已有的 katex 0.18 打架，收益为零

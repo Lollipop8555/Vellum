@@ -357,7 +357,8 @@ export function renderSnapshotList(
     title.textContent = timeOf(snap.createdAt)
     const sub = document.createElement('div')
     sub.className = 'list-sub'
-    sub.textContent = `${formatBytes(snap.blob.size)}${snap.note ? ` · ${snap.note}` : ''}`
+    const note = snap.note === 'url-refresh' ? t('snapshot.urlRefresh') : snap.note
+    sub.textContent = `${formatBytes(snap.blob.size)}${note ? ` · ${note}` : ''}`
     main.append(title, sub)
 
     const actions = document.createElement('div')

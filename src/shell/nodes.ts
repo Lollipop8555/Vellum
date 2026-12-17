@@ -9,6 +9,7 @@ import type {
   FileNode,
   FolderNode,
   OpenFile,
+  RemoteSource,
 } from '../types'
 import type { LangId } from '../editors/lang-registry'
 import { deriveExt, normalizeName } from './tree'
@@ -26,6 +27,8 @@ export interface NewFileInput {
   readOnlyUser?: boolean
   /** 二进制资产标记（P-08）；文本文件不传 */
   asset?: { mime: string }
+  /** 从 URL 导入时记录来源，供刷新复用同一地址 */
+  remote?: RemoteSource
 }
 
 export function createFileNode(input: NewFileInput): FileNode {
@@ -50,6 +53,7 @@ export function createFileNode(input: NewFileInput): FileNode {
     engine: input.engine,
     readOnlyUser: input.readOnlyUser ?? false,
     ...(input.asset ? { asset: input.asset } : {}),
+    ...(input.remote ? { remote: input.remote } : {}),
   }
 }
 
@@ -104,6 +108,8 @@ export function toNode(open: OpenFile): FileNode {
     ...(open.aiCopy ? { aiCopy: open.aiCopy } : {}),
     // 资产标记同理：漏掉会让二进制文件在下次写库后退化成文本（P-08）
     ...(open.asset ? { asset: open.asset } : {}),
+    // 远程来源必须随节点保存，否则一次保存/重命名后就丢失刷新能力
+    ...(open.remote ? { remote: open.remote } : {}),
   }
 }
 

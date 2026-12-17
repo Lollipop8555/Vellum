@@ -10,7 +10,12 @@ import {
   urlEncode,
 } from '../shell/tools'
 import type { TransformId } from '../shell/transform'
-import { UrlImportError, fetchUrlAsFile } from '../shell/url-import'
+import {
+  UrlImportError,
+  fetchUrl,
+  normalizeRemoteUrl,
+  type UrlDownload,
+} from '../shell/url-import'
 import { TRANSFORM_KEYS } from './labels'
 
 const layer = () => document.getElementById('dialogLayer') as HTMLElement
@@ -123,6 +128,29 @@ export function confirmDialog(
       dlg.close()
       resolve({ ok: true, checked })
     }
+  })
+}
+
+/** 单按钮提示框：刷新冲突、类型变化这类只需要告知结果的场景 */
+export function noticeDialog(title: string, message: string): Promise<void> {
+  return new Promise((resolve) => {
+    const body = document.createElement('div')
+    body.textContent = message
+
+    const foot = document.createElement('div')
+    const ok = document.createElement('button')
+    ok.className = 'btn btn-primary'
+    ok.textContent = t('action.confirm')
+    foot.appendChild(ok)
+
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    const dlg = openDialog({ title, body, foot, narrow: true, onClose: finish })
+    ok.onclick = () => dlg.close()
   })
 }
 
@@ -290,6 +318,25 @@ const LINK_ICON =
   '<path d="M11.4 8.6a2.9 2.9 0 0 0-4.1 0l-2.1 2.1a2.9 2.9 0 0 0 4.1 4.1l.9-.9" fill="none" ' +
   'stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>'
 
+const HTML_ICON =
+  '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+  '<path d="M7.2 5.2 3.4 10l3.8 4.8M12.8 5.2 16.6 10l-3.8 4.8" fill="none" ' +
+  'stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+
+const IMAGE_ICON =
+  '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+  '<rect x="3" y="4.2" width="14" height="11.6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>' +
+  '<circle cx="7.4" cy="8.1" r="1.2" fill="currentColor"/>' +
+  '<path d="m4.8 13.8 3.4-3.1 2.5 2.3 2-1.7 2.5 2.5" fill="none" stroke="currentColor" ' +
+  'stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+
+const PRINT_ICON =
+  '<svg viewBox="0 0 20 20" aria-hidden="true">' +
+  '<path d="M6.4 6.8V3.6h7.2v3.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>' +
+  '<path d="M6.4 14.4H4.6A1.4 1.4 0 0 1 3.2 13V9.2a1.6 1.6 0 0 1 1.6-1.6h10.4a1.6 1.6 0 0 1 1.6 1.6V13a1.4 1.4 0 0 1-1.4 1.4h-1.8" ' +
+  'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>' +
+  '<rect x="6.4" y="11.4" width="7.2" height="5.2" rx="0.9" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>'
+
 // 屏幕 + 播放三角：和右竖条的幻灯片入口同一个意象
 const DECK_ICON =
   '<svg viewBox="0 0 20 20" aria-hidden="true">' +
@@ -305,21 +352,13 @@ export function closeNewItemMenu() {
   popMenu?.close()
 }
 
-/**
- * 抽屉标题栏的 + 菜单：挂在按钮下沿的浮层（右键菜单那样），而不是居中对话框。
- * 都是「再来一步」的动作，居中弹窗要先跨过半个屏幕才能选，反而更远。
- */
-export function newItemMenuDialog(
-  anchor: HTMLElement,
-  actions: {
-    file(): void
-    markdown(): void
-    deck(): void
-    folder(): void
-    paste(): void
-    url(): void
-  },
-) {
+interface PopMenuItem {
+  label: string
+  icon: string
+  run(): void
+}
+
+function openActionMenu(anchor: HTMLElement, items: readonly PopMenuItem[]): void {
   if (popMenu?.anchor === anchor) {
     popMenu.close()
     return
@@ -329,44 +368,9 @@ export function newItemMenuDialog(
   const root = document.createElement('div')
   root.className = 'popmenu'
   root.setAttribute('role', 'menu')
-  // 先量尺寸再定位，避免从左上角滑到位的闪烁
   root.style.visibility = 'hidden'
 
   const buttons: HTMLButtonElement[] = []
-  const add = (label: string, icon: string, run: () => void) => {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'menu-item'
-    btn.setAttribute('role', 'menuitem')
-
-    const box = document.createElement('span')
-    box.className = 'menu-ico'
-    box.innerHTML = icon
-
-    const text = document.createElement('span')
-    text.textContent = label
-
-    btn.append(box, text)
-    btn.onclick = () => {
-      close()
-      run()
-    }
-    buttons.push(btn)
-    root.appendChild(btn)
-  }
-
-  add(t('action.newFile'), FILE_ICON, actions.file)
-  add(t('action.newMarkdown'), MARKDOWN_ICON, actions.markdown)
-  add(t('action.newDeck'), DECK_ICON, actions.deck)
-  add(t('action.newFolder'), FOLDER_ICON, actions.folder)
-  add(t('action.clipboardImport'), CLIPBOARD_ICON, actions.paste)
-  add(t('action.urlImport'), LINK_ICON, actions.url)
-
-  const focusAt = (index: number) => {
-    const n = buttons.length
-    buttons[((index % n) + n) % n]?.focus()
-  }
-
   const close = () => {
     if (popMenu?.root !== root) return
     popMenu = null
@@ -376,6 +380,33 @@ export function newItemMenuDialog(
     window.removeEventListener('scroll', close, true)
     root.remove()
     anchor.setAttribute('aria-expanded', 'false')
+  }
+
+  for (const item of items) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'menu-item'
+    btn.setAttribute('role', 'menuitem')
+
+    const box = document.createElement('span')
+    box.className = 'menu-ico'
+    box.innerHTML = item.icon
+
+    const text = document.createElement('span')
+    text.textContent = item.label
+
+    btn.append(box, text)
+    btn.onclick = () => {
+      close()
+      item.run()
+    }
+    buttons.push(btn)
+    root.appendChild(btn)
+  }
+
+  const focusAt = (index: number) => {
+    const n = buttons.length
+    buttons[((index % n) + n) % n]?.focus()
   }
 
   // 点空白、点别处、切视图都要收：用捕获阶段先于按钮自己的 click
@@ -399,7 +430,6 @@ export function newItemMenuDialog(
       focusAt(current + (e.key === 'ArrowDown' ? 1 : -1))
       return
     }
-    // Tab 会把焦点带出菜单，菜单却还挂着，索性收起
     if (e.key === 'Tab') close()
   }
 
@@ -407,7 +437,6 @@ export function newItemMenuDialog(
     const rect = anchor.getBoundingClientRect()
     const width = root.offsetWidth
     const height = root.offsetHeight
-    // 右对齐按钮：菜单左边缘往左长，不会顶出面板
     const left = Math.min(
       Math.max(8, rect.right - width),
       Math.max(8, window.innerWidth - width - 8),
@@ -428,8 +457,45 @@ export function newItemMenuDialog(
   document.addEventListener('keydown', onKey, true)
   window.addEventListener('resize', close)
   window.addEventListener('scroll', close, true)
-  // 键盘用户直接回车就能选第一项
   buttons[0]?.focus()
+}
+
+/**
+ * 抽屉标题栏的 + 菜单：挂在按钮下沿的浮层（右键菜单那样），而不是居中对话框。
+ * 都是「再来一步」的动作，居中弹窗要先跨过半个屏幕才能选，反而更远。
+ */
+export function newItemMenuDialog(
+  anchor: HTMLElement,
+  actions: {
+    file(): void
+    markdown(): void
+    deck(): void
+    folder(): void
+    paste(): void
+    url(): void
+    clipboardUrl(): void
+  },
+) {
+  openActionMenu(anchor, [
+    { label: t('action.newFile'), icon: FILE_ICON, run: actions.file },
+    { label: t('action.newMarkdown'), icon: MARKDOWN_ICON, run: actions.markdown },
+    { label: t('action.newDeck'), icon: DECK_ICON, run: actions.deck },
+    { label: t('action.newFolder'), icon: FOLDER_ICON, run: actions.folder },
+    { label: t('action.clipboardImport'), icon: CLIPBOARD_ICON, run: actions.paste },
+    { label: t('action.urlImport'), icon: LINK_ICON, run: actions.url },
+    { label: t('action.clipboardUrlImport'), icon: LINK_ICON, run: actions.clipboardUrl },
+  ])
+}
+
+export function exportMenuDialog(
+  anchor: HTMLElement,
+  actions: { html(): void; png(): void; print(): void },
+): void {
+  openActionMenu(anchor, [
+    { label: t('action.exportHtml'), icon: HTML_ICON, run: actions.html },
+    { label: t('action.exportPng'), icon: IMAGE_ICON, run: actions.png },
+    { label: t('action.print'), icon: PRINT_ICON, run: actions.print },
+  ])
 }
 
 /* --------------------------------------------------------- 粘贴文本导入 */
@@ -535,7 +601,7 @@ function urlErrorText(err: unknown): string {
  * 输入地址 → 下载 → 返回 File，交给调用方走现有的 ingestFile。
  * 失败就留在窗口里说明原因：跨域、404、超时都能重试，不用从头再点一遍。
  */
-export function urlImportDialog(): Promise<File | null> {
+export function urlImportDialog(initialUrl = ''): Promise<UrlDownload | null> {
   return new Promise((resolve) => {
     const body = document.createElement('div')
 
@@ -549,6 +615,7 @@ export function urlImportDialog(): Promise<File | null> {
     input.spellcheck = false
     input.autocomplete = 'off'
     input.placeholder = t('dialog.urlPlaceholder')
+    input.value = initialUrl
 
     const err = document.createElement('div')
     err.className = 'dialog-err'
@@ -580,13 +647,13 @@ export function urlImportDialog(): Promise<File | null> {
 
     const teardown = () => document.removeEventListener('keydown', onKey, true)
 
-    const finish = (file: File | null) => {
+    const finish = (download: UrlDownload | null) => {
       if (settled) return
       settled = true
       ctrl?.abort()
       teardown()
       dlg.close()
-      resolve(file)
+      resolve(download)
     }
 
     const showErr = (message: string) => {
@@ -612,13 +679,13 @@ export function urlImportDialog(): Promise<File | null> {
       progress.hidden = false
       progressText.textContent = t('url.fetching')
 
-      void fetchUrlAsFile(raw, ctrl.signal, ({ received, total }) => {
+      void fetchUrl(raw, ctrl.signal, ({ received, total }) => {
         if (settled) return
         progressText.textContent = total
           ? t('url.fetchingSize', { done: formatBytes(received), total: formatBytes(total) })
           : t('url.fetching')
       })
-        .then((file) => finish(file))
+        .then((download) => finish(download))
         .catch((e: unknown) => {
           // 关闭对话框导致的 abort 不算错误
           if (settled || (e as Error).name === 'AbortError') return
@@ -660,7 +727,81 @@ export function urlImportDialog(): Promise<File | null> {
     cancel.onclick = () => finish(null)
     ok.onclick = submit
     input.focus()
+    if (initialUrl) input.select()
   })
+}
+
+/**
+ * 刷新失败后的专用对话框。
+ * 地址失效本身需要用户明确知道，因此不用一闪而过的 toast；
+ * 同时把“更改来源地址”放在手边，用户不必重新走一遍导入流程。
+ */
+export function remoteRefreshErrorDialog(
+  url: string,
+  err: unknown,
+): Promise<'change' | null> {
+  return new Promise((resolve) => {
+    const body = document.createElement('div')
+    const source = document.createElement('div')
+    source.className = 'dialog-hint'
+    source.textContent = url
+    const message = document.createElement('div')
+    message.className = 'dialog-err'
+    message.textContent = urlErrorText(err)
+    body.append(source, message)
+
+    const foot = document.createElement('div')
+    const close = document.createElement('button')
+    close.className = 'btn btn-ghost'
+    close.textContent = t('action.close')
+    const change = document.createElement('button')
+    change.className = 'btn btn-primary'
+    change.textContent = t('action.changeRemoteSource')
+    foot.append(close, change)
+
+    let result: 'change' | null = null
+    let settled = false
+    const finish = (value: 'change' | null) => {
+      if (settled) return
+      settled = true
+      resolve(value)
+    }
+    const dlg = openDialog({
+      title: t('dialog.remoteRefreshFailed'),
+      body,
+      foot,
+      narrow: true,
+      onClose: () => finish(result),
+    })
+    close.onclick = () => dlg.close()
+    change.onclick = () => {
+      result = 'change'
+      dlg.close()
+    }
+  })
+}
+
+/** 更改远程来源地址；只更新地址，不自动下载，后续由用户点刷新确认 */
+export function remoteSourceDialog(currentUrl: string): Promise<string | null> {
+  return promptDialog({
+    title: t('dialog.remoteSource'),
+    hint: t('dialog.remoteSourceHint'),
+    value: currentUrl,
+    validate: (raw) => {
+      const trimmed = raw.trim()
+      if (!trimmed) return t('err.urlRequired')
+      if (/\s/.test(trimmed)) return t('err.urlInvalid')
+      try {
+        const parsed = new URL(trimmed)
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return t('err.urlScheme')
+        }
+      } catch {
+        return t('err.urlInvalid')
+      }
+      return null
+    },
+  }).then((raw) => (raw === null ? null : normalizeRemoteUrl(raw)))
 }
 
 export function helpDialog() {

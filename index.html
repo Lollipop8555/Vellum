@@ -478,6 +478,11 @@
                 <button class="btn btn-ghost" id="emptyPickBtn" data-i18n="action.pick"></button>
                 <button class="btn btn-ghost" id="emptyPasteBtn" data-i18n="action.paste"></button>
                 <button class="btn btn-ghost" id="emptyUrlBtn" data-i18n="action.urlImport"></button>
+                <button
+                  class="btn btn-ghost"
+                  id="emptyClipboardUrlBtn"
+                  data-i18n="action.clipboardUrlImport"
+                ></button>
               </div>
               <p class="empty-privacy" data-i18n="empty.privacy"></p>
             </div>
@@ -576,6 +581,30 @@
                   stroke-linecap="round"
                 />
                 <circle cx="9.8" cy="13.5" r="0.85" fill="currentColor" />
+              </svg>
+            </button>
+            <button
+              class="btn btn-ghost icon-only"
+              id="previewExport"
+              data-panel-action
+              data-i18n-title="action.exportMarkdown"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path
+                  d="M10 4.4v6.6m0 0 2.7-2.7M10 11l-2.7-2.7"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M5.2 13.3v1.3a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1v-1.3"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linecap="round"
+                />
               </svg>
             </button>
             <button

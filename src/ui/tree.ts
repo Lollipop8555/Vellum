@@ -34,6 +34,10 @@ export interface TreeHandlers {
   openTab(id: string): void
   /** 是否已有别的标签页开着它：菜单文案据此改写 */
   elsewhere(id: string): Promise<boolean>
+  /** 刷新从 URL 导入的文件；下载、快照与覆盖保护由调用方负责 */
+  refreshRemote(id: string): void
+  /** 更改链接文件的来源地址（不立即下载） */
+  changeRemoteSource(id: string): void
   /** AI 授权（S3）：授权给 AI / 取消授权；是否已授权决定菜单显示哪一项 */
   grantAi(id: string): void
   isGranted(id: string): boolean
@@ -50,6 +54,8 @@ export interface TreeOptions {
   dirtyId: string | null
   /** 多选（§13.2）；只影响显示，真正的状态在 AppState 里 */
   selection: Set<string>
+  /** 正在刷新远程内容的文件 id，行内刷新图标据此显示进度 */
+  refreshingIds: ReadonlySet<string>
   /** 每个工作区各有几条会话（W-S4 徽标 tooltip）。拿不到时显示通用文案，不阻塞渲染 */
   workspaceSessions?: ReadonlyMap<string, number>
   handlers: TreeHandlers
@@ -193,6 +199,18 @@ function renderRow(
       dot.className = 'item-dot'
       title.appendChild(dot)
     }
+    if (isFile(node) && node.remote) {
+      const remote = document.createElement('span')
+      remote.className = 'tree-link'
+      remote.title = t('tree.remoteSource', { url: node.remote.url })
+      remote.setAttribute('aria-label', remote.title)
+      remote.innerHTML =
+        '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
+        '<path d="M6.5 9.5a2.8 2.8 0 0 1 0-4l1.3-1.3a2.8 2.8 0 0 1 4 4l-.8.8' +
+        'M9.5 6.5a2.8 2.8 0 0 1 0 4l-1.3 1.3a2.8 2.8 0 0 1-4-4l.8-.8" ' +
+        'fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>'
+      title.appendChild(remote)
+    }
     if (empty) {
       const mark = document.createElement('span')
       mark.className = 'item-empty'
@@ -218,6 +236,24 @@ function renderRow(
   else sub.textContent = subtitleOf(node, opts)
   main.appendChild(sub)
   row.appendChild(main)
+
+  if (isFile(node) && node.remote) {
+    const refresh = document.createElement('button')
+    refresh.type = 'button'
+    refresh.className = `tree-refresh icon-only${opts.refreshingIds.has(node.id) ? ' is-spinning' : ''}`
+    refresh.disabled = opts.refreshingIds.has(node.id)
+    refresh.title = t('tree.remoteRefreshTip', { name: node.name })
+    refresh.setAttribute('aria-label', refresh.title)
+    refresh.innerHTML =
+      '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">' +
+      '<path d="M13 8a5 5 0 1 1-1.45-3.54M13 3.4v3.1h-3.1" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    refresh.addEventListener('click', (e) => {
+      e.stopPropagation()
+      opts.handlers.refreshRemote(node.id)
+    })
+    row.appendChild(refresh)
+  }
 
   const more = document.createElement('button')
   more.type = 'button'
@@ -454,6 +490,16 @@ function showMenu(node: NodeRecord, opts: TreeOptions, at: MenuPoint): void {
     )
   }
   if (isFile(node)) {
+    if (node.remote) {
+      items.push({
+        label: t('action.refreshRemote'),
+        run: () => opts.handlers.refreshRemote(node.id),
+      })
+      items.push({
+        label: t('action.changeRemoteSource'),
+        run: () => opts.handlers.changeRemoteSource(node.id),
+      })
+    }
     items.push(
       { key: 'tab', label: t('action.openTab'), run: () => opts.handlers.openTab(node.id) },
       { label: t('action.compare'), run: () => opts.handlers.compare(node.id) },

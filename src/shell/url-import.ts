@@ -3,6 +3,7 @@
  * 只做一次 GET，不带任何自定义头 —— 多一个头就可能触发预检，
  * 而 S3 桶未必在 CORS 规则里放行。跨域能不能成完全取决于对方，这里只负责把失败说清楚。
  */
+import type { RemoteSource } from '../types'
 
 /** 配置文件都在内网或对象存储上，秒开；超过这个时间基本是地址写错了 */
 const TIMEOUT = 30_000
@@ -23,6 +24,11 @@ export interface UrlProgress {
   received: number
   /** Content-Length，未知时为 null */
   total: number | null
+}
+
+export interface UrlDownload {
+  file: File
+  remote: RemoteSource
 }
 
 /** 文件名里不能出现的字符：URL 段解码后可能带 %2F 之类的残留 */
@@ -53,6 +59,20 @@ function parseUrl(raw: string): URL {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new UrlImportError('scheme')
   return url
+}
+
+/**
+ * 剪贴板/输入框里的单个 http(s) 地址归一化。
+ * 多行文本或带空白的内容不当作链接，避免把一段正文误判成 URL。
+ */
+export function normalizeRemoteUrl(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed || /\s/.test(trimmed)) return null
+  try {
+    return parseUrl(trimmed).href
+  } catch {
+    return null
+  }
 }
 
 function safeDecode(segment: string): string {
@@ -93,14 +113,16 @@ export function urlFileName(url: URL, contentType: string | null): string {
   return `${host || 'download'}.${extFromType(contentType)}`
 }
 
-export async function fetchUrlAsFile(
+export async function fetchUrl(
   raw: string,
   signal: AbortSignal | undefined,
   onProgress: (progress: UrlProgress) => void,
-): Promise<File> {
-  const url = parseUrl(raw)
+): Promise<UrlDownload> {
+  const source = parseUrl(raw)
+  // 记录用户输入的地址；同源防缓存参数只用于本次请求，不能污染可刷新的来源地址
+  const requestUrl = new URL(source.href)
   // 同源请求会被 Service Worker 的 cacheFirst 接住，加个一次性参数才不会拿到旧副本
-  if (url.origin === location.origin) url.searchParams.set('_v', String(Date.now()))
+  if (requestUrl.origin === location.origin) requestUrl.searchParams.set('_v', String(Date.now()))
 
   const ctrl = new AbortController()
   const forward = () => ctrl.abort()
@@ -114,7 +136,7 @@ export async function fetchUrlAsFile(
   try {
     let res: Response
     try {
-      res = await fetch(url, {
+      res = await fetch(requestUrl, {
         cache: 'no-store',
         // 带 Cookie 的跨域要求对方不能返回 ACAO: *，而 S3 正是返回 *，所以明确不带
         credentials: 'omit',
@@ -147,9 +169,27 @@ export async function fetchUrlAsFile(
     const type = res.headers.get('content-type')
     // File.type 只留 MIME 主体，charset 之类的参数带过去没有意义
     const mime = (type ?? '').split(';')[0].trim() || 'application/octet-stream'
-    return new File([buf], urlFileName(url, type), { type: mime })
+    const file = new File([buf], urlFileName(source, type), { type: mime })
+    return {
+      file,
+      remote: {
+        kind: 'url',
+        url: source.href,
+        syncedAt: Date.now(),
+        contentType: type,
+      },
+    }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', forward)
   }
+}
+
+/** 兼容只关心 File 的调用方；新代码优先使用 fetchUrl 以拿到来源信息 */
+export async function fetchUrlAsFile(
+  raw: string,
+  signal: AbortSignal | undefined,
+  onProgress: (progress: UrlProgress) => void,
+): Promise<File> {
+  return (await fetchUrl(raw, signal, onProgress)).file
 }

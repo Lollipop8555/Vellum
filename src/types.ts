@@ -36,6 +36,17 @@ export interface NodeBase {
   deletedAt: number | null
 }
 
+/** 文件导入时的远程来源；只在原始链接文件上保留，副本不继承 */
+export interface RemoteSource {
+  kind: 'url'
+  /** 用户输入的 http(s) 地址；刷新始终回到这个地址 */
+  url: string
+  /** 最近一次成功同步的时间 */
+  syncedAt: number
+  /** 最近一次响应声明的 Content-Type，未知为 null */
+  contentType: string | null
+}
+
 export interface FileNode extends NodeBase {
   kind: 'file'
   size: number
@@ -58,6 +69,8 @@ export interface FileNode extends NodeBase {
   aiCopy?: { workspaceId: string; sourceId: string; createdAt: number }
   /** 二进制资产（plans/ai-project-v2.md P-08）：编辑器不解析，只做预览与元信息 */
   asset?: { mime: string }
+  /** 从 URL 导入时记录来源，供文件列表标识与手动刷新使用 */
+  remote?: RemoteSource
 }
 
 export interface FolderNode extends NodeBase {

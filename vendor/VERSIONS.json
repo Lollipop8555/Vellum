@@ -290,7 +290,8 @@
     "markmap-view": "0.18.13",
     "@gera2ld/jsx-dom": "2.2.2",
     "markmap-common": "0.18.9",
-    "npm2url": "0.2.4"
+    "npm2url": "0.2.4",
+    "html-to-image": "1.11.13"
   },
   "subpaths": {
     "@ungap/structured-clone": {
