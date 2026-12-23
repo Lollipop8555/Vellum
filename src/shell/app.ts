@@ -4533,7 +4533,7 @@ async function renderPreviewInto(host: HTMLElement): Promise<void> {
     () => seq === previewSeq && previewContent.isVisible(),
   )
   if (seq !== previewSeq) return
-  enhanceChartBlocks(host)
+  enhanceChartBlocks(host, state.current?.name)
   initChartViewers(host)
   host.scrollTop = scrollTop
 }
@@ -4643,7 +4643,7 @@ async function buildMarkdownExportRoot(
     noteClass: 'inline-image-note',
     tooBigMessage: (name) => t('export.imageTooBig', { name }),
   })
-  enhanceChartBlocks(root)
+  enhanceChartBlocks(root, markdownTitle())
   const hasExternalImages = Array.from(root.querySelectorAll('img[src]')).some((img) =>
     /^(https?:)?\/\//i.test(img.getAttribute('src') ?? ''),
   )

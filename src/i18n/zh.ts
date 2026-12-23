@@ -839,4 +839,5 @@ export const zh = {
   'chart.fit': '适应窗口',
   'chart.fullscreen': '全屏预览',
   'chart.exitFullscreen': '退出全屏',
+  'chart.downloadSvg': '下载 SVG',
 } as const

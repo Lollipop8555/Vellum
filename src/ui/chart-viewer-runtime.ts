@@ -9,6 +9,44 @@
   var MIN_SCALE = 0.25
   var MAX_SCALE = 5
   var globalBound = false
+  var SVG_NS = 'http://www.w3.org/2000/svg'
+  var XHTML_NS = 'http://www.w3.org/1999/xhtml'
+  // 图表样式一部分来自页面 CSS（分支标签、甘特网格、深色 sankey 混合），
+  // 独立 SVG 带不走页面样式表，导出时按当前计算样式写成内联样式。
+  var EXPORT_PAINT_PROPS = [
+    'color',
+    'fill',
+    'stroke',
+    'stroke-width',
+    'font-family',
+    'font-size',
+    'font-weight',
+    'line-height',
+    'mix-blend-mode',
+  ]
+  var EXPORT_LAYOUT_PROPS = [
+    'display',
+    'flex-direction',
+    'flex-wrap',
+    'align-items',
+    'justify-content',
+    'gap',
+    'box-sizing',
+    'padding-top',
+    'padding-right',
+    'padding-bottom',
+    'padding-left',
+    'border-top',
+    'border-right',
+    'border-bottom',
+    'border-left',
+    'border-radius',
+    'white-space',
+  ]
+  var EXPORT_STYLE_SELECTOR =
+    '.git-branch-tag-inline, .git-branch-tag-border, .git-branch-tag-text, ' +
+    '.git-branch-tag-legend-wrap, .git-branch-tag-legend, .git-branch-tag-legend-row, ' +
+    '.git-branch-tag-legend-name, .git-branch-tag-legend-pill, .grid .tick line, .link'
 
   function clamp(value) {
     return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value))
@@ -37,6 +75,142 @@
       },
       true,
     )
+  }
+
+  function parseViewBox(svg) {
+    var values = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number)
+    if (values.length !== 4) return null
+    for (var i = 0; i < values.length; i += 1) {
+      if (!isFinite(values[i])) return null
+    }
+    if (!(values[2] > 0 && values[3] > 0)) return null
+    return { x: values[0], y: values[1], width: values[2], height: values[3] }
+  }
+
+  function numericLength(value) {
+    if (!value || /%/.test(value)) return 0
+    var num = parseFloat(value)
+    return isFinite(num) && num > 0 ? num : 0
+  }
+
+  function exportBox(svg) {
+    var box = parseViewBox(svg)
+    if (box) return box
+    var width = numericLength(svg.getAttribute('width'))
+    var height = numericLength(svg.getAttribute('height'))
+    if (!(width > 0 && height > 0)) {
+      var rect = svg.getBoundingClientRect()
+      width = rect.width
+      height = rect.height
+    }
+    if (!(width > 0 && height > 0)) return null
+    return { x: 0, y: 0, width: width, height: height }
+  }
+
+  function exportBackdrop(viewer) {
+    var node = viewer
+    while (node && node.nodeType === 1) {
+      var bg = getComputedStyle(node).backgroundColor
+      if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return bg
+      node = node.parentElement
+    }
+    return '#ffffff'
+  }
+
+  function inlineChartStyles(source, clone) {
+    if (!source.isConnected) return
+    var live = source.querySelectorAll(EXPORT_STYLE_SELECTOR)
+    var copies = clone.querySelectorAll(EXPORT_STYLE_SELECTOR)
+    if (live.length !== copies.length) return
+    for (var i = 0; i < live.length; i += 1) {
+      var computed = getComputedStyle(live[i])
+      var target = copies[i]
+      if (!target || !target.style) continue
+      var props = EXPORT_PAINT_PROPS
+      if (live[i].namespaceURI === XHTML_NS) props = props.concat(EXPORT_LAYOUT_PROPS)
+      for (var j = 0; j < props.length; j += 1) {
+        var value = computed.getPropertyValue(props[j])
+        if (value) target.style.setProperty(props[j], value)
+      }
+    }
+  }
+
+  function buildSvgFile(source, viewer) {
+    var box = exportBox(source)
+    if (!box) return null
+    var clone = source.cloneNode(true)
+    inlineChartStyles(source, clone)
+    clone.setAttribute('xmlns', SVG_NS)
+    if (!clone.hasAttribute('viewBox')) {
+      clone.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height)
+    }
+    clone.setAttribute('width', String(Math.ceil(box.width)))
+    clone.setAttribute('height', String(Math.ceil(box.height)))
+    // 底色：深色主题的文字是浅色，没有底色的 SVG 在白色查看器里会看不清
+    var backdrop = document.createElementNS(SVG_NS, 'rect')
+    backdrop.setAttribute('x', String(box.x))
+    backdrop.setAttribute('y', String(box.y))
+    backdrop.setAttribute('width', String(box.width))
+    backdrop.setAttribute('height', String(box.height))
+    backdrop.setAttribute('fill', exportBackdrop(viewer))
+    clone.insertBefore(backdrop, clone.firstChild)
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone)
+  }
+
+  function decodeSvgSource(src) {
+    var match = /^data:image\/svg\+xml([^,]*),(.*)$/i.exec(src)
+    if (!match) return null
+    var text
+    try {
+      if (/;base64/i.test(match[1])) {
+        var binary = atob(match[2])
+        var bytes = new Uint8Array(binary.length)
+        for (var i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+        text = new TextDecoder('utf-8').decode(bytes)
+      } else {
+        text = decodeURIComponent(match[2])
+      }
+    } catch (err) {
+      return null
+    }
+    var doc = new DOMParser().parseFromString(text, 'image/svg+xml')
+    if (!doc || !doc.documentElement || doc.documentElement.tagName.toLowerCase() !== 'svg') {
+      return null
+    }
+    if (doc.querySelector('parsererror')) return null
+    return doc.documentElement
+  }
+
+  function triggerDownload(text, fileName) {
+    var blob = new Blob([text], { type: 'image/svg+xml;charset=utf-8' })
+    var url = URL.createObjectURL(blob)
+    var link = document.createElement('a')
+    link.href = url
+    link.download = fileName
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(function () {
+      URL.revokeObjectURL(url)
+    }, 4000)
+  }
+
+  function downloadChart(viewer, stage) {
+    var source = stage.querySelector('svg')
+    if (!source) {
+      var img = stage.querySelector('img')
+      if (img) source = decodeSvgSource(img.getAttribute('src') || '')
+    }
+    if (!source) return
+    var text = buildSvgFile(source, viewer)
+    if (!text) return
+    var base = (viewer.dataset.chartFile || 'chart')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+    base = base.replace(/\.svg$/i, '') || 'chart'
+    triggerDownload(text, base + '.svg')
   }
 
   function initViewer(viewer) {
@@ -156,6 +330,8 @@
         }
       } else if (action === 'fullscreen') {
         setFullscreen(!isFullscreen())
+      } else if (action === 'download') {
+        downloadChart(viewer, stage)
       }
     })
 

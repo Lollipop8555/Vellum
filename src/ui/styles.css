@@ -72,6 +72,43 @@
   --syn-type: #7ec8c0;
   --syn-fn: #d8b45f;
   --syn-prop: #93c2e8;
+
+  /* Mermaid 莫奈色板：低饱和灰调，填充 / 描边 / 线条 / 便签各一档，全部图表共用 */
+  --monet-0: #3e4c58;
+  --monet-1: #4b4560;
+  --monet-2: #5a4640;
+  --monet-3: #4a5342;
+  --monet-4: #5b5140;
+  --monet-5: #3f514b;
+  --monet-6: #444b58;
+  --monet-7: #51463d;
+  --monet-border-0: #5a6875;
+  --monet-border-1: #5f5876;
+  --monet-border-2: #6e5a55;
+  --monet-border-3: #5f6d54;
+  --monet-border-4: #6b6152;
+  --monet-border-5: #556e66;
+  --monet-border-6: #5a6478;
+  --monet-border-7: #6a5c50;
+  --monet-line: #6c7683;
+  --monet-line-soft: #b9c0c9;
+  --monet-ink: #14171d;
+  --monet-note-bg: #3a3a2e;
+  --monet-note-border: #6b6450;
+  --monet-note-text: #e4dfd0;
+  --monet-surface-soft: #1c2027;
+  --monet-surface-soft-2: #1f242b;
+  --monet-actor-line: #3a424d;
+
+  /* gitGraph 分支线与标签比填充色再亮一档；分支名文字压在这些色块上 */
+  --git-0: #7c9cb4;
+  --git-1: #8d82ae;
+  --git-2: #a8847a;
+  --git-3: #849a70;
+  --git-4: #a99163;
+  --git-5: #74968a;
+  --git-6: #7b8aa8;
+  --git-7: #a18976;
 }
 
 :root[data-theme='light'] {
@@ -111,6 +148,41 @@
   --syn-type: #0d6664;
   --syn-fn: #7d5a00;
   --syn-prop: #1a5fa8;
+
+  --monet-0: #a8c0d0;
+  --monet-1: #c6c0d6;
+  --monet-2: #dcbeb6;
+  --monet-3: #c3cdaf;
+  --monet-4: #e6d9c3;
+  --monet-5: #aec4b8;
+  --monet-6: #b9c2d4;
+  --monet-7: #d8c8ba;
+  --monet-border-0: #8fa3b3;
+  --monet-border-1: #a9a2bc;
+  --monet-border-2: #c0a6a1;
+  --monet-border-3: #9ca88a;
+  --monet-border-4: #cfc3ac;
+  --monet-border-5: #93ac9f;
+  --monet-border-6: #9eabc4;
+  --monet-border-7: #beae9c;
+  --monet-line: #8c96a2;
+  --monet-line-soft: #5e6a75;
+  --monet-ink: #2f3540;
+  --monet-note-bg: #f4edd8;
+  --monet-note-border: #d6c8a4;
+  --monet-note-text: #3b3a32;
+  --monet-surface-soft: #f2efe8;
+  --monet-surface-soft-2: #efece4;
+  --monet-actor-line: #c3c9d0;
+
+  --git-0: #6e8ca0;
+  --git-1: #7f77a0;
+  --git-2: #a87e74;
+  --git-3: #7c8a66;
+  --git-4: #a58f63;
+  --git-5: #6e8c7f;
+  --git-6: #74829e;
+  --git-7: #9a8270;
 }
 
 /* 强调色可关闭：降级为中性灰 */
@@ -2706,6 +2778,70 @@ body.is-resizing {
   text-align: left;
 }
 
+/* base 主题下甘特图的网格线跟随 currentColor（正文色），深色下会亮得抢眼，压回莫奈线色 */
+.mermaid-block svg .grid .tick line {
+  stroke: var(--monet-line);
+}
+
+/* 深色下 multiply 混合会把 sankey 连线折成黑色，改成正常混合才看得见流量带 */
+:root[data-theme='dark'] .mermaid-block svg .link {
+  mix-blend-mode: normal !important;
+}
+
+/* gitGraph 分支 tag：无底色描边胶囊，颜色由分支自身颜色注入 */
+.git-branch-tag-inline {
+  pointer-events: none;
+}
+
+.git-branch-tag-border {
+  fill: none;
+  stroke: var(--c-dim);
+  stroke-width: 1;
+}
+
+.git-branch-tag-text {
+  fill: var(--c-dim);
+  font-family: var(--ui-font);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.git-branch-tag-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--c-border-soft);
+  color: var(--c-text);
+  font-family: var(--ui-font);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.git-branch-tag-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.git-branch-tag-legend-name {
+  font-weight: 600;
+  color: var(--c-text);
+}
+
+.git-branch-tag-legend-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--c-dim);
+  border-radius: 999px;
+  color: var(--c-dim);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
 /* 图表查看器：预渲染图只叠缩放/平移/全屏，不内联图表运行时 */
 .chart-viewer {
   border: 1px solid var(--c-border-soft);
@@ -2723,6 +2859,13 @@ body.is-resizing {
   padding: 4px 6px;
   border-bottom: 1px solid var(--c-border-soft);
   background: var(--c-island);
+}
+
+.chart-tool-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--c-border);
 }
 
 .chart-btn {

@@ -848,4 +848,5 @@ export const en: Record<keyof typeof zh, string> = {
   'chart.fit': 'Fit to window',
   'chart.fullscreen': 'Fullscreen preview',
   'chart.exitFullscreen': 'Exit fullscreen',
+  'chart.downloadSvg': 'Download SVG',
 }
